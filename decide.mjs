@@ -35,8 +35,19 @@ export function activeAccountId(claude) {
 
 function labelOf(claude, id, systemLabel) {
   if (id === 'system') return systemLabel || 'System default'
-  const account = claude?.accounts?.find((a) => a.id === id)
-  return account?.displayName || account?.organizationName || account?.email || id
+  const accounts = claude?.accounts ?? []
+  const account = accounts.find((a) => a.id === id)
+  if (!account) return id
+  if (account.displayName) return account.displayName
+  const org = account.organizationName
+  // Two seats in one organization would read the same: name them by email instead, its local part
+  // when that alone tells them apart.
+  if (org && !accounts.some((a) => a.id !== id && a.organizationName === org)) return org
+  const email = account.email
+  if (!email) return org || id
+  const local = email.split('@')[0]
+  const localShared = accounts.some((a) => a.id !== id && a.email && a.email.split('@')[0] === local)
+  return localShared ? email : local
 }
 
 // The "Switch only between" setting as lower-case entries: emails, or `system` for the System default.

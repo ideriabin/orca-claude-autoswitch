@@ -269,3 +269,14 @@ test('the worker switches within the pool and warns about the pool only', async 
   assert.match(full.host.callsOf('notifications.show')[0].body, /no other account in your pool is under 90%/)
   await full.w.deactivate()
 })
+
+test('accounts sharing an organization are named by email', () => {
+  const result = poolResult({ used: { a: 95, b: 30, c: 10 } })
+  result.claude.accounts[1].organizationName = 'Work A'
+  result.claude.accounts.push({ id: 'd', organizationName: 'Work A', email: 'me@other.example' })
+  const d = decide(result, opts)
+  const labels = Object.fromEntries([d.active, ...d.others].map((a) => [a.id, a.label]))
+  assert.equal(labels.a, 'me@work.example') // local part `me` is shared with d
+  assert.equal(labels.b, 'me-cl')
+  assert.equal(labels.c, 'Side') // its organization is unique
+})

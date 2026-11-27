@@ -20,7 +20,7 @@ Orca does not install it yet. Because the plugin runs code, the command stops wi
 
 ## What you see
 
-- **Status bar:** the active account and the highest share it has used of its 5-hour or weekly window, for example `Org A 81%`. It turns amber 15 points before the threshold and red at it. Hover for every account, with its extra usage when it has any; press it to check now.
+- **Status bar:** the active account and the highest share it has used of its 5-hour or weekly window, for example `Org A 81%`. Two accounts in the same organization are named by email instead (its part before `@` when that is enough), for example `me-cl 81%`. It turns amber 15 points before the threshold and red at it. Hover for every account, with its extra usage when it has any; press it to check now.
 - **Notifications:**
   - when it switches;
   - when every account is over the threshold. It says what happens next: an account with extra usage starts spending it, with the amount spent this month; one without it stops at the limit until the window resets;
