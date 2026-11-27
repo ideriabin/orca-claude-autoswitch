@@ -1,6 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { decide, parsePool } from './decide.mjs'
 import * as worker from './main.mjs'
+import { resolveOrcaBin } from './main.mjs'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3_600_000
@@ -279,4 +280,20 @@ test('accounts sharing an organization are named by email', () => {
   assert.equal(labels.a, 'me@work.example') // local part `me` is shared with d
   assert.equal(labels.b, 'me-cl')
   assert.equal(labels.c, 'Side') // its organization is unique
+})
+
+test('finds the Orca CLI: env first, then the app bundle above a helper, then fixed spots, then PATH', () => {
+  const APP_BIN = '/Apps/Orca Beta.app/Contents/Resources/bin/orca'
+  const helper = '/Apps/Orca Beta.app/Contents/Frameworks/Orca Helper (Plugin).app/Contents/MacOS/Orca Helper (Plugin)'
+  const on = (...paths) => (path) => paths.includes(path)
+  const base = { env: {}, execPath: helper, home: '/Users/me' }
+  assert.equal(resolveOrcaBin({ ...base, env: { ORCA_CLI_COMMAND: '/x/orca' }, exists: on('/x/orca', APP_BIN) }), '/x/orca')
+  // A set but missing ORCA_CLI_COMMAND falls through.
+  assert.equal(resolveOrcaBin({ ...base, env: { ORCA_CLI_COMMAND: '/gone/orca' }, exists: on(APP_BIN) }), APP_BIN)
+  // From a helper app nested in Frameworks, the outer bundle is found too, before /Applications.
+  assert.equal(resolveOrcaBin({ ...base, exists: on(APP_BIN, '/Applications/Orca.app/Contents/Resources/bin/orca') }), APP_BIN)
+  assert.equal(resolveOrcaBin({ ...base, exists: on('/Applications/Orca.app/Contents/Resources/bin/orca') }), '/Applications/Orca.app/Contents/Resources/bin/orca')
+  assert.equal(resolveOrcaBin({ ...base, execPath: '/Apps/Orca Beta.app/Contents/MacOS/Orca', exists: on(APP_BIN) }), APP_BIN)
+  assert.equal(resolveOrcaBin({ ...base, exists: on('/Users/me/.local/bin/orca') }), '/Users/me/.local/bin/orca')
+  assert.equal(resolveOrcaBin({ ...base, exists: on() }), 'orca')
 })

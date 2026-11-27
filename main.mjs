@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { decide, parsePool } from './decide.mjs'
 
 const POLL_MS = 60_000
@@ -11,14 +11,26 @@ const COOLDOWN_MS = 10 * 60_000
 const SPEND_QUIET_MS = 30 * 60_000
 const STATUS_ID = 'usage'
 
-// The Orca CLI that ships with the running app (macOS), then the usual install spots, then PATH.
+// The Orca CLI to run: the one Orca names in ORCA_CLI_COMMAND, then the one inside the running app
+// bundle (the worker can run from a helper app nested in Contents/Frameworks, so try every enclosing
+// `<name>.app/Contents`, nearest first),
+// then the usual install spots, then PATH. Pure: tests pass their own env, execPath and `exists`.
+export function resolveOrcaBin({ env = process.env, execPath = process.execPath, home = homedir(), exists = existsSync } = {}) {
+  const candidates = []
+  if (env.ORCA_CLI_COMMAND) candidates.push(env.ORCA_CLI_COMMAND)
+  for (let dir = dirname(execPath); dir !== dirname(dir); dir = dirname(dir)) {
+    if (basename(dir) === 'Contents' && basename(dirname(dir)).endsWith('.app')) {
+      candidates.push(join(dir, 'Resources', 'bin', 'orca'))
+    }
+  }
+  candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca', '/usr/local/bin/orca', join(home, '.local', 'bin', 'orca'))
+  return candidates.find((path) => exists(path)) ?? 'orca'
+}
+
+let orcaPath = null
 function orcaBin() {
-  const candidates = [
-    join(dirname(process.execPath), '..', 'Resources', 'bin', 'orca'),
-    '/usr/local/bin/orca',
-    join(homedir(), '.local', 'bin', 'orca'),
-  ]
-  return candidates.find((path) => existsSync(path)) ?? 'orca'
+  orcaPath ??= resolveOrcaBin()
+  return orcaPath
 }
 
 function runOrca(args) {
@@ -46,6 +58,7 @@ export const io = {
 let timer = null
 
 export default function activate(orca) {
+  orca.log(`using the Orca CLI at ${orcaBin()}`)
   let inflight = null
   let lastSwitchAt = -Infinity
   let warnedExhausted = false
