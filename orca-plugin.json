@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "claude-autoswitch",
   "name": "Claude Auto-switch",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Switches Orca to another Claude account you added in Orca when the active one nears its 5-hour or weekly limit. It never reads or stores tokens: Orca signs in and switches.",
   "author": { "name": "ivanmunozruiz", "url": "https://github.com/ivanmunozruiz" },
   "repository": "https://github.com/ivanmunozruiz/orca-claude-autoswitch",
@@ -41,6 +41,15 @@
         "default": "",
         "maxLength": 40,
         "placeholder": "System default"
+      },
+      {
+        "key": "accounts",
+        "title": "Switch only between",
+        "description": "Comma-separated emails of your Claude accounts in Orca; `system` means the System default login. Only these accounts are switch targets, and an active account outside the list is never switched away from. Empty means all accounts.",
+        "type": "string",
+        "default": "",
+        "maxLength": 1000,
+        "placeholder": "a@example.com, b@example.com"
       }
     ]
   }

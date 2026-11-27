@@ -39,13 +39,34 @@ function labelOf(claude, id, systemLabel) {
   return account?.displayName || account?.organizationName || account?.email || id
 }
 
+// The "Switch only between" setting as lower-case entries: emails, or `system` for the System default.
+export function parsePool(text) {
+  return String(text ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean)
+}
+
+// An empty pool means every account. Entries that match no account are ignored.
+export function inPool(claude, id, pool) {
+  if (!pool?.length) return true
+  if (id === 'system') {
+    const email = claude?.systemDefaultEmail?.toLowerCase()
+    return pool.includes('system') || (!!email && pool.includes(email))
+  }
+  const email = claude?.accounts?.find((a) => a.id === id)?.email?.toLowerCase()
+  return !!email && pool.includes(email)
+}
+
 function isWsl(claude, id) {
   return claude?.accounts?.find((a) => a.id === id)?.managedAuthRuntime === 'wsl'
 }
 
-// action: 'stay' (under the threshold), 'switch' (to `to`), 'exhausted' (no other account has
-// room) or 'wait' (Orca has no reading of the active account yet).
-export function decide(result, { threshold, now, systemLabel }) {
+// action: 'stay' (under the threshold), 'switch' (to `to`), 'exhausted' (no other account in the
+// pool has room), 'wait' (Orca has no reading of the active account yet) or 'unmanaged' (the active
+// account is outside the pool: the user picked it, so the plugin never switches away from it).
+// `pool` is parsePool's output; empty means every account.
+export function decide(result, { threshold, now, systemLabel, pool = [] }) {
   const claude = result?.claude
   const limits = result?.rateLimits
   const activeId = activeAccountId(claude)
@@ -64,14 +85,22 @@ export function decide(result, { threshold, now, systemLabel }) {
       label: labelOf(claude, entry.accountId, systemLabel),
       used: peakPercent(entry.rateLimits, now),
       extra: extraOf(entry.rateLimits),
+      inPool: inPool(claude, entry.accountId, pool),
     }))
 
-  const active = { id: activeId, label: labelOf(claude, activeId, systemLabel), used: activeUsed, extra: trusted ? extraOf(reading) : null }
-  const base = { threshold, active, others }
+  const active = {
+    id: activeId,
+    label: labelOf(claude, activeId, systemLabel),
+    used: activeUsed,
+    extra: trusted ? extraOf(reading) : null,
+    inPool: inPool(claude, activeId, pool),
+  }
+  const base = { threshold, active, others, pooled: pool.length > 0 }
+  if (!active.inPool) return { ...base, action: 'unmanaged' }
   if (activeUsed === null) return { ...base, action: 'wait' }
   if (activeUsed < threshold) return { ...base, action: 'stay' }
   const to = others
-    .filter((o) => o.used !== null && o.used < threshold)
+    .filter((o) => o.inPool && o.used !== null && o.used < threshold)
     .sort((a, b) => a.used - b.used)[0]
   return to ? { ...base, action: 'switch', to } : { ...base, action: 'exhausted' }
 }

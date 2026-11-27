@@ -1,5 +1,5 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { decide } from './decide.mjs'
+import { decide, parsePool } from './decide.mjs'
 import * as worker from './main.mjs'
 
 const NOW = 1_800_000_000_000
@@ -49,7 +49,7 @@ test('stays while the active account is under the threshold', () => {
 test('switches to the other account when the 5-hour window crosses the threshold', () => {
   const d = decide(listResult({ activeUsed: 91 }), opts)
   assert.equal(d.action, 'switch')
-  assert.deepEqual(d.to, { id: 'acct-b', label: 'Org B', used: 20, extra: null })
+  assert.deepEqual(d.to, { id: 'acct-b', label: 'Org B', used: 20, extra: null, inPool: true })
 })
 
 test('the weekly window counts too', () => {
@@ -85,15 +85,93 @@ test('extra usage is read only when the account has it on', () => {
   assert.deepEqual(decide(listResult({ otherExtra: extra(10, 2500) }), opts).others[0].extra, { spent: 10, limit: 2500, currency: 'EUR' })
 })
 
+// Four accounts, like a real setup: the system login (sys@home.example) and three managed ones.
+// `used` maps each id ('system', 'a', 'b', 'c') to its peak share; the active one is `active`.
+function poolResult({ active = 'a', used = {} } = {}) {
+  const pct = (id) => used[id] ?? 20
+  const ids = ['system', 'a', 'b', 'c']
+  return {
+    claude: {
+      accounts: [
+        { id: 'a', organizationName: 'Work A', email: 'me@work.example' },
+        { id: 'b', organizationName: 'Work B', email: 'me-cl@work.example' },
+        { id: 'c', organizationName: 'Side', email: 'me@side.example' },
+      ],
+      activeAccountId: active === 'system' ? null : active,
+      activeAccountIdsByRuntime: { host: active === 'system' ? null : active, wsl: {} },
+      systemDefaultEmail: 'Sys@Home.example',
+    },
+    rateLimits: {
+      claude: {
+        status: 'ok',
+        session: { usedPercent: pct(active), resetsAt: NOW + HOUR },
+        weekly: { usedPercent: 0, resetsAt: NOW + 48 * HOUR },
+        usageMetadata: { authProvenance: active === 'system' ? 'system' : `profile:${active}` },
+      },
+      inactiveClaudeAccounts: ids
+        .filter((id) => id !== active)
+        .map((id) => ({
+          accountId: id === 'system' ? 'claude-system-default' : id,
+          rateLimits: { status: 'ok', session: { usedPercent: pct(id), resetsAt: NOW + HOUR }, weekly: { usedPercent: 0, resetsAt: NOW + 48 * HOUR } },
+        })),
+    },
+  }
+}
+
+const pooled = (text) => ({ ...opts, pool: parsePool(text) })
+
+test('an empty pool keeps the old behaviour: the lowest of all accounts', () => {
+  const result = poolResult({ used: { a: 95, b: 60, c: 10, system: 30 } })
+  assert.deepEqual(parsePool(''), [])
+  assert.deepEqual(parsePool(' , '), [])
+  assert.equal(decide(result, opts).to.id, 'c')
+  assert.equal(decide(result, pooled('')).to.id, 'c')
+  assert.ok(decide(result, pooled('')).others.every((o) => o.inPool))
+})
+
+test('a pool only switches to accounts in it', () => {
+  const d = decide(poolResult({ used: { a: 95, b: 60, c: 10, system: 5 } }), pooled('me@work.example,me-cl@work.example'))
+  assert.equal(d.action, 'switch')
+  assert.equal(d.to.id, 'b')
+  assert.deepEqual(Object.fromEntries(d.others.map((o) => [o.id, o.inPool])), { system: false, b: true, c: false })
+})
+
+test('every pool account full is exhausted, even with room outside the pool', () => {
+  const d = decide(poolResult({ used: { a: 95, b: 92, c: 10 } }), pooled('me@work.example, me-cl@work.example'))
+  assert.equal(d.action, 'exhausted')
+  assert.equal(d.pooled, true)
+})
+
+test('an active account outside the pool is never switched away from', () => {
+  const d = decide(poolResult({ active: 'c', used: { c: 99, a: 10, b: 10 } }), pooled('me@work.example,me-cl@work.example'))
+  assert.equal(d.action, 'unmanaged')
+  assert.equal(d.active.inPool, false)
+  assert.equal(d.to, undefined)
+})
+
+test('`system` and the System default email both name the system login', () => {
+  const toSystem = { used: { a: 95, system: 10, b: 5, c: 5 } }
+  assert.equal(decide(poolResult(toSystem), pooled('me@work.example, system')).to.id, 'system')
+  assert.equal(decide(poolResult(toSystem), pooled('me@work.example, sys@home.example')).to.id, 'system')
+  assert.equal(decide(poolResult({ active: 'system', used: { system: 95 } }), pooled('SYSTEM, me@side.example')).to.id, 'c')
+})
+
+test('entries are matched ignoring case and spaces, and unknown ones are ignored', () => {
+  assert.deepEqual(parsePool('  Me@Work.Example ,,ME-CL@work.example  , nobody@x.example'), ['me@work.example', 'me-cl@work.example', 'nobody@x.example'])
+  const d = decide(poolResult({ used: { a: 95, b: 30, c: 10 } }), pooled('  ME@WORK.example , Me-Cl@Work.Example, nobody@x.example'))
+  assert.equal(d.action, 'switch')
+  assert.equal(d.to.id, 'b')
+})
+
 // `list` is a result, or a function giving the result of each successive check.
-async function mount(list, { now = () => NOW } = {}) {
+async function mount(list, { now = () => NOW, settings = {} } = {}) {
   const selected = []
   worker.io.listAccounts = async () => (typeof list === 'function' ? list() : list)
   worker.io.selectAccount = async (id) => {
     selected.push(id)
   }
   worker.io.now = now
-  const host = mockHost({ capabilities: ['notifications:show', 'settings:own'], settings: { threshold: 90 } })
+  const host = mockHost({ capabilities: ['notifications:show', 'settings:own'], settings: { threshold: 90, ...settings } })
   const w = await mountWorker(worker, { host, commands: ['check'] })
   return { w, host, selected }
 }
@@ -164,4 +242,30 @@ test('accounts without extra usage never get a spending notice', async () => {
   await w.command('check')
   assert.equal(host.callsOf('notifications.show').length, 0)
   await w.deactivate()
+})
+
+test('the worker leaves an account outside the pool alone and says why', async () => {
+  const { w, host, selected } = await mount(poolResult({ active: 'c', used: { c: 99 } }), { settings: { accounts: 'me@work.example, me-cl@work.example' } })
+  const reply = await w.command('check')
+  assert.deepEqual(selected, [])
+  assert.equal(host.callsOf('notifications.show').length, 0)
+  assert.match(String(reply), /Side is not in "Switch only between"/)
+  const tip = host.callsOf('statusBar.update').at(-1).tooltip
+  assert.match(tip, /Side: 99% \(active, not in pool\)/)
+  assert.match(tip, /System default: 20% \(not in pool\)/)
+  assert.match(tip, /Work B: 20%$/m)
+  await w.deactivate()
+})
+
+test('the worker switches within the pool and warns about the pool only', async () => {
+  const settings = { accounts: 'me@work.example, me-cl@work.example' }
+  const first = await mount(poolResult({ used: { a: 95, b: 40, c: 5 } }), { settings })
+  await first.w.command('check')
+  assert.deepEqual(first.selected, ['b'])
+  await first.w.deactivate()
+  const full = await mount(poolResult({ used: { a: 95, b: 96, c: 5 } }), { settings })
+  await full.w.command('check')
+  assert.deepEqual(full.selected, [])
+  assert.match(full.host.callsOf('notifications.show')[0].body, /no other account in your pool is under 90%/)
+  await full.w.deactivate()
 })

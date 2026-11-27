@@ -35,6 +35,13 @@ Extra usage is optional and many plans do not have it. An account without it, or
 |---|---|---|
 | Switch at (% used) | 90 | Switch when the active account has used this share of its 5-hour or weekly window and another account is under it. |
 | Name of your default account | empty | The name shown for your normal `claude` login, which otherwise reads "System default": Orca does not report that account's organization. |
+| Switch only between | empty (all accounts) | Comma-separated emails of your Claude accounts in Orca, or `system` for your normal `claude` login. Only these accounts are switch targets. |
+
+### Switching within a pool
+
+With several accounts, you can keep auto-switching to some of them. Put their emails in **Switch only between**, for example `me@work.example, me-cl@work.example`. Case and spaces do not matter, and an entry that matches no account is ignored. `system` (or that login's email) stands for your normal `claude` login.
+
+The plugin then switches only to accounts in that list, and the "every account is near its limit" notice counts only them. When the active account is not in the list, for example one you picked by hand, the plugin leaves it alone: it never switches away from it. The status bar tooltip marks the accounts outside the list "not in pool".
 
 ## Running sessions
 
@@ -51,7 +58,8 @@ Every minute, and when you press the status bar item:
 1. It reads `orca account list --json`.
 2. It trusts the active account's reading only when Orca took it with that account's credentials. Right after a switch Orca can still hold the previous account's figures, and the plugin waits.
 3. A window whose reset time has passed counts as empty.
-4. If the active account is at or over the threshold, it switches to the other account with the lowest usage, as long as it has a reading and is under the threshold. It never switches twice within 10 minutes.
+4. If the active account is outside **Switch only between** (when that is set), it stops here.
+5. If the active account is at or over the threshold, it switches to the other account in the pool with the lowest usage, as long as it has a reading and is under the threshold. It never switches twice within 10 minutes.
 
 Only the 5-hour and weekly windows count, not per-model limits. Only accounts on this machine count, not WSL ones.
 

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { decide } from './decide.mjs'
+import { decide, parsePool } from './decide.mjs'
 
 const POLL_MS = 60_000
 // After a switch Orca needs a moment to read the new account; never switch twice in a row.
@@ -74,10 +74,11 @@ export default function activate(orca) {
   async function run() {
     const threshold = Number(await orca.settings.get('threshold')) || 90
     const systemLabel = String((await orca.settings.get('systemLabel')) ?? '').trim()
+    const pool = parsePool(await orca.settings.get('accounts'))
     const now = io.now()
     let d
     try {
-      d = decide(await io.listAccounts(), { threshold, now, systemLabel })
+      d = decide(await io.listAccounts(), { threshold, now, systemLabel, pool })
     } catch (error) {
       orca.log(`could not read Orca accounts: ${error.message}`)
       await status({ text: 'Claude ?', tone: 'danger', tooltip: `Claude Auto-switch could not read Orca's accounts: ${error.message}` })
@@ -107,7 +108,7 @@ export default function activate(orca) {
       const next = d.active.extra
         ? `Past the limit it spends extra usage: ${extraText(d.active.extra)} so far this month.`
         : 'It has no extra usage, so Claude stops at the limit until the window resets.'
-      await notify('Every Claude account is near its limit', `${d.active.label} is at ${d.active.used}% and no other account in Orca is under ${threshold}%. ${next}`)
+      await notify('Every Claude account is near its limit', `${d.active.label} is at ${d.active.used}% and no other ${d.pooled ? 'account in your pool' : 'account in Orca'} is under ${threshold}%. ${next}`)
     }
     if (d.action === 'stay') warnedExhausted = false
 
@@ -155,20 +156,29 @@ function extraText(extra) {
 function tooltip(d, activeId = d.active.id) {
   const rows = [d.active, ...d.others].map((a) => {
     const extra = a.extra ? ` · extra ${extraText(a.extra)}` : ''
-    return `${a.label}: ${percent(a.used)}${extra}${a.id === activeId ? ' (active)' : ''}`
+    const marks = [a.id === activeId && 'active', !a.inPool && 'not in pool'].filter(Boolean)
+    return `${a.label}: ${percent(a.used)}${extra}${marks.length ? ` (${marks.join(', ')})` : ''}`
   })
   return [`Switches at ${d.threshold}% of the 5-hour or weekly window.`, ...rows].join('\n')
 }
 
 function statusFields(d) {
+  if (d.action === 'unmanaged') {
+    return { text: `${d.active.label} ${d.active.used === null ? '…' : `${d.active.used}%`}`, tone: 'neutral', tooltip: `${unmanagedText(d)}\n${tooltip(d)}` }
+  }
   if (d.action === 'wait') return { text: `${d.active.label} …`, tone: 'neutral', tooltip: `Waiting for Orca to read ${d.active.label}.\n${tooltip(d)}` }
   const tone = d.active.used >= d.threshold ? 'danger' : d.active.used >= d.threshold - 15 ? 'warning' : 'neutral'
   return { text: `${d.active.label} ${d.active.used}%`, tone, tooltip: tooltip(d) }
 }
 
+function unmanagedText(d) {
+  return `${d.active.label} is not in "Switch only between", so Auto-switch leaves it alone.`
+}
+
 function summary(d) {
+  if (d.action === 'unmanaged') return unmanagedText(d)
   if (d.action === 'wait') return `Waiting for Orca to read ${d.active.label}.`
-  if (d.action === 'exhausted') return `${d.active.label} is at ${d.active.used}% and no other account is under ${d.threshold}%.`
+  if (d.action === 'exhausted') return `${d.active.label} is at ${d.active.used}% and no other ${d.pooled ? 'account in your pool' : 'account'} is under ${d.threshold}%.`
   if (d.action === 'switch') return `${d.active.label} is at ${d.active.used}%; a switch was made less than 10 minutes ago, so it waits.`
   return `${d.active.label} is at ${d.active.used}% (switches at ${d.threshold}%).`
 }
