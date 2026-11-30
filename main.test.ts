@@ -297,3 +297,59 @@ test('finds the Orca CLI: env first, then the app bundle above a helper, then fi
   assert.equal(resolveOrcaBin({ ...base, exists: on('/Users/me/.local/bin/orca') }), '/Users/me/.local/bin/orca')
   assert.equal(resolveOrcaBin({ ...base, exists: on() }), 'orca')
 })
+
+// Only the decisions that do something are logged, not the CLI path written on activation.
+const decisionLogs = (w) => w.logs.filter((line) => !line.startsWith('using the Orca CLI'))
+
+test('a switch is logged with both accounts and their shares', async () => {
+  const { w } = await mount(listResult({ activeUsed: 95 }))
+  await w.command('check')
+  await w.command('check') // in the cooldown: nothing more
+  assert.deepEqual(decisionLogs(w), ['switched System default (95%) -> Org B (20%)'])
+  await w.deactivate()
+})
+
+test('a full pool is logged once per episode', async () => {
+  const settings = { accounts: 'me@work.example, me-cl@work.example' }
+  const steps = [
+    { a: 95, b: 96 },
+    { a: 96, b: 97 },
+    { a: 40 }, // back under the threshold: the episode ends
+    { a: 95, b: 96 },
+  ]
+  let i = 0
+  const { w } = await mount(() => poolResult({ used: steps[i++] }), { settings })
+  for (const _ of steps) await w.command('check')
+  assert.deepEqual(decisionLogs(w), ['all pool accounts over threshold (90%)', 'all pool accounts over threshold (90%)'])
+  await w.deactivate()
+})
+
+test('without a pool, every account full is logged once', async () => {
+  const { w } = await mount(listResult({ activeUsed: 95, otherUsed: 96 }))
+  await w.command('check')
+  await w.command('check')
+  assert.deepEqual(decisionLogs(w), ['all accounts over threshold (90%)'])
+  await w.deactivate()
+})
+
+test('an active account outside the pool is logged once, and again for another one', async () => {
+  const settings = { accounts: 'me@work.example, me-cl@work.example' }
+  const actives = ['c', 'c', 'system', 'a', 'c']
+  let i = 0
+  const { w, selected } = await mount(() => poolResult({ active: actives[i++], used: { c: 99, system: 99 } }), { settings })
+  for (const _ of actives) await w.command('check')
+  assert.deepEqual(selected, [])
+  assert.deepEqual(decisionLogs(w), [
+    'active account Side is not in pool, leaving it',
+    'active account System default is not in pool, leaving it',
+    'active account Side is not in pool, leaving it',
+  ])
+  await w.deactivate()
+})
+
+test('staying under the threshold logs nothing', async () => {
+  const { w } = await mount(listResult({ activeUsed: 40 }))
+  await w.command('check')
+  assert.deepEqual(decisionLogs(w), [])
+  await w.deactivate()
+})

@@ -62,6 +62,9 @@ export default function activate(orca) {
   let inflight = null
   let lastSwitchAt = -Infinity
   let warnedExhausted = false
+  // The state last written to the log ('exhausted' or 'unmanaged:<id>'), so a state that lasts for
+  // hours logs once, not every minute. A switch or a return under the threshold ends it; 'wait' does not.
+  let loggedEpisode = null
   const spentBefore = new Map()
   const lastRiseAt = new Map()
 
@@ -110,6 +113,8 @@ export default function activate(orca) {
       }
       lastSwitchAt = now
       warnedExhausted = false
+      loggedEpisode = null
+      orca.log(`switched ${d.active.label} (${percent(d.active.used)}) -> ${d.to.label} (${percent(d.to.used)})`)
       const message = `${d.active.label} reached ${d.active.used}% (threshold ${threshold}%). ${d.to.label} is at ${d.to.used}%.`
       await notify(`Claude switched to ${d.to.label}`, message)
       await status({ text: `${d.to.label} ${d.to.used}%`, tone: 'neutral', tooltip: tooltip(d, d.to.id) })
@@ -123,7 +128,15 @@ export default function activate(orca) {
         : 'It has no extra usage, so Claude stops at the limit until the window resets.'
       await notify('Every Claude account is near its limit', `${d.active.label} is at ${d.active.used}% and no other ${d.pooled ? 'account in your pool' : 'account in Orca'} is under ${threshold}%. ${next}`)
     }
-    if (d.action === 'stay') warnedExhausted = false
+    if (d.action === 'stay') {
+      warnedExhausted = false
+      loggedEpisode = null
+    }
+    const episode = d.action === 'exhausted' ? 'exhausted' : d.action === 'unmanaged' ? `unmanaged:${d.active.id}` : null
+    if (episode && episode !== loggedEpisode) {
+      loggedEpisode = episode
+      orca.log(d.action === 'exhausted' ? `all ${d.pooled ? 'pool ' : ''}accounts over threshold (${d.threshold}%)` : `active account ${d.active.label} is not in pool, leaving it`)
+    }
 
     await status(statusFields(d))
     return summary(d)

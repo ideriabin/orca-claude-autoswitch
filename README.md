@@ -75,7 +75,7 @@ orca plugin test . --json      # unit tests, with Orca's mock host: they never r
 orca plugin validate . --json
 ```
 
-The decision logic is in `decide.mjs`, with no I/O. The worker, `main.mjs`, polls, calls the Orca CLI and updates the status bar. It finds the CLI through `ORCA_CLI_COMMAND`, then the Orca app bundle it runs in, then `/Applications/Orca.app`, `/usr/local/bin`, `~/.local/bin` and `PATH`, and logs the one it uses (`orca plugin logs ideriabin.claude-autoswitch`).
+The decision logic is in `decide.mjs`, with no I/O. The worker, `main.mjs`, polls, calls the Orca CLI and updates the status bar. It finds the CLI through `ORCA_CLI_COMMAND`, then the Orca app bundle it runs in, then `/Applications/Orca.app`, `/usr/local/bin`, `~/.local/bin` and `PATH`, and logs the one it uses (`orca plugin logs ideriabin.claude-autoswitch`). The log also records each switch (`switched A (95%) -> B (20%)`), and once per episode when every account is over the threshold or the active account is outside the pool.
 
 ## License
 
